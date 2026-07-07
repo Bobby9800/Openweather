@@ -1,0 +1,34 @@
+config {
+    type: "table",
+    schema: "weather_gold",
+    name: "daily_weather_summary",
+    description: "Daily aggregated weather metrics per global city location for trend monitoring.",
+    assertions: {
+        nonNull: ["summary_date", "latitude", "longitude", "max_temperature", "min_temperature"]
+    }
+}
+
+SELECT
+    -- Grouping columns
+    EXTRACT(DATE FROM reading_timestamp AT TIME ZONE timezone) AS summary_date,
+    latitude,
+    longitude,
+    timezone,
+    
+    -- Temperature aggregations
+    ROUND(MAX(temperature_celsius), 1) AS max_temperature,
+    ROUND(MIN(temperature_celsius), 1) AS min_temperature,
+    ROUND(AVG(temperature_celsius), 1) AS avg_temperature,
+    
+    -- Environmental metrics
+    ROUND(AVG(relative_humidity_percentage), 1) AS avg_relative_humidity,
+    ROUND(SUM(precipitation_mm), 2) AS total_precipitation_mm,
+    ROUND(MAX(wind_speed_kmh), 1) AS max_wind_speed_kmh
+FROM
+    ${ref("clean_weather")}
+GROUP BY
+    1, 2, 3, 4
+ORDER BY
+    summary_date DESC, 
+    latitude, 
+    longitude
