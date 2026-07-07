@@ -1,0 +1,68 @@
+config {
+    type: "incremental",
+    schema: "weather_silver",
+    name: "clean_weather",
+    uniqueKey: ["reading_timestamp", "latitude", "longitude"],
+    description: "Cleaned, typed, and de-duplicated global weather records pulled from Open-Meteo.",
+    assertions: {
+        uniqueKey: ["reading_timestamp", "latitude", "longitude"],
+        nonNull: ["reading_timestamp", "latitude", "longitude", "temperature_celsius"]
+    }
+}
+
+WITH extracted_raw AS (
+    SELECT
+        _ingested_at,
+        _source,
+        -- Open-Meteo returns either a list of objects (multi-city) or a single object.
+        -- We structure a safe unpack depending on how BigQuery sees the JSON structure.
+        payload
+    FROM
+        ${ref("raw_weather_records")}
+    
+    ${when(incremental(), `WHERE _ingested_at > (SELECT MAX(_ingested_at) FROM ${self()})`)}
+),
+
+flattened_cities AS (
+    -- If your API payload returns an array of responses, we unnest them here.
+    -- Otherwise, we extract the root fields directly.
+    SELECT
+        _ingested_at,
+        _source,
+        -- Extract base city configurations
+        SAFE_CAST(JSON_VALUE(city.latitude) AS FLOAT64) AS latitude,
+        SAFE_CAST(JSON_VALUE(city.longitude) AS FLOAT64) AS longitude,
+        JSON_VALUE(city.timezone) AS timezone,
+        
+        -- Extract current metrics block
+        PARSE_TIMESTAMP('%Y-%m-%dT%H:%M', JSON_VALUE(city.current.time)) AS reading_timestamp,
+        SAFE_CAST(JSON_VALUE(city.current.temperature_2m) AS FLOAT64) AS temperature_celsius,
+        SAFE_CAST(JSON_VALUE(city.current.relative_humidity_2m) AS INT64) AS relative_humidity_percentage,
+        SAFE_CAST(JSON_VALUE(city.current.precipitation) AS FLOAT64) AS precipitation_mm,
+        SAFE_CAST(JSON_VALUE(city.current.wind_speed_10m) AS FLOAT64) AS wind_speed_kmh
+    FROM
+        extracted_raw,
+        UNNEST(CASE 
+            WHEN JSON_TYPE(payload) = 'ARRAY' THEN JSON_EXTRACT_ARRAY(payload)
+            ELSE [payload]
+        END) AS city
+)
+
+SELECT
+    _ingested_at,
+    _source,
+    latitude,
+    longitude,
+    timezone,
+    reading_timestamp,
+    temperature_celsius,
+    relative_humidity_percentage,
+    precipitation_mm,
+    wind_speed_kmh
+FROM
+    flattened_cities
+-- Window function to keep only the latest version of a reading if duplicates arrive
+QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY reading_timestamp, latitude, longitude 
+    ORDER BY _ingested_at DESC
+) = 1

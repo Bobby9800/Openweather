@@ -1,0 +1,7 @@
+{
+  "defaultDatabase": "your-gcp-project-id",
+  "defaultSchema": "weather_gold",
+  "defaultLocation": "US",
+  "assertionSchema": "weather_assertions",
+  "warehouse": "bigquery"
+}
